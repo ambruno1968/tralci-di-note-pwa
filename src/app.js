@@ -15,7 +15,7 @@ const getStrumenti = () => (Array.isArray(S?.settings?.strumenti) && S.settings.
 const METODI = ['Contanti', 'Bonifico bancario', 'POS / Carta', 'Satispay', 'Assegno', 'Altro'];
 const SPESE_CAT = ['Materiale didattico', 'Affitto / Utenze', 'Cancelleria e stampe', 'Manutenzione strumenti', 'SIAE / Diritti', 'Spese bancarie', 'Varie'];
 const ENTRATE_CAT = ['Quota iscrizione annuale', 'Saggio / Concerto', 'Donazione / Contributo', 'Rimborso', 'Varie'];
-const APP_VERSION = '3.2.2';
+const APP_VERSION = '3.3.0';
 
 function renderPwaQrBox() {
   return `
@@ -742,11 +742,14 @@ function viewDashboard() {
   const dayStats = GIORNI.map(g => ({ giorno: g, students: dayMap[g] || [] })).filter(d => d.students.length > 0);
 
   // --- RETTE MESE CORRENTE ---
-  const paidThisMonth = activeStudents.filter(s => S.payments.some(p => p.studentId === s.id && p.mese === curMese));
-  const unpaidThisMonth = activeStudents.filter(s => !S.payments.some(p => p.studentId === s.id && p.mese === curMese));
-  const tuitionCollectionRate = activeStudents.length
-    ? Math.round((paidThisMonth.length / activeStudents.length) * 100)
-    : 0;
+  const curMeseEscluso = isMonthPaymentExcluded(curMese);
+  const dueStudentsThisMonth = curMeseEscluso ? [] : activeStudents.filter(s => !isStudentPaymentExcluded(s.id, curMese));
+  const excludedStudentsThisMonth = curMeseEscluso ? activeStudents : activeStudents.filter(s => isStudentPaymentExcluded(s.id, curMese));
+  const paidThisMonth = dueStudentsThisMonth.filter(s => S.payments.some(p => p.studentId === s.id && p.mese === curMese));
+  const unpaidThisMonth = dueStudentsThisMonth.filter(s => !S.payments.some(p => p.studentId === s.id && p.mese === curMese));
+  const tuitionCollectionRate = dueStudentsThisMonth.length
+    ? Math.round((paidThisMonth.length / dueStudentsThisMonth.length) * 100)
+    : 100;
 
   // --- RECUPERI & ASSENZE ---
   const pendingRecoveries = (S.recoveries || []).length;
@@ -838,10 +841,13 @@ function viewDashboard() {
     <div class="dash-kpi">
       <div class="dash-kpi-icon">🎯</div>
       <div class="k">Rette ${meseLabel(curMese)}</div>
-      <div class="v ${tuitionCollectionRate === 100 ? 'ok' : tuitionCollectionRate >= 70 ? 'bal' : 'due'}">${tuitionCollectionRate}%</div>
+      <div class="v ${curMeseEscluso ? '' : (tuitionCollectionRate === 100 ? 'ok' : tuitionCollectionRate >= 70 ? 'bal' : 'due')}">${curMeseEscluso ? '—' : `${tuitionCollectionRate}%`}</div>
       <div class="sub">
-        <b>${paidThisMonth.length}</b> su <b>${activeStudents.length}</b> allievi hanno saldato
-        ${unpaidThisMonth.length > 0 ? `<div style="font-size:11px;color:#dc2626;margin-top:2px;">⚠️ ${unpaidThisMonth.length} in sospeso</div>` : '<div style="font-size:11px;color:#059669;margin-top:2px;">✅ Tutte le rette saldate!</div>'}
+        ${curMeseEscluso
+          ? `<span style="color:#64748b;font-weight:600;">🚫 Mese escluso dai pagamenti</span>`
+          : `<b>${paidThisMonth.length}</b> su <b>${dueStudentsThisMonth.length}</b> allievi dovuti hanno saldato
+            ${excludedStudentsThisMonth.length > 0 ? `<div style="font-size:11px;color:#64748b;margin-top:2px;">🚫 ${excludedStudentsThisMonth.length} ${excludedStudentsThisMonth.length === 1 ? 'escluso' : 'esclusi'} dal mese</div>` : ''}
+            ${unpaidThisMonth.length > 0 ? `<div style="font-size:11px;color:#dc2626;margin-top:2px;">⚠️ ${unpaidThisMonth.length} in sospeso</div>` : '<div style="font-size:11px;color:#059669;margin-top:2px;">✅ Tutte le rette saldate!</div>'}`}
       </div>
     </div>
   </div>
@@ -1039,7 +1045,11 @@ function viewDashboard() {
       <h4 style="margin:0 0 8px;font-size:13px;text-transform:uppercase;color:#475569;letter-spacing:0.04em;">
         Rette Mese di ${meseLabel(curMese)} in Sospeso
       </h4>
-      ${unpaidThisMonth.length > 0 ? `
+      ${curMeseEscluso ? `
+        <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:12px 14px;color:#475569;font-size:13px;font-weight:600;margin-bottom:14px;">
+          🚫 Il mese di ${meseLabel(curMese)} è escluso dai pagamenti (nessuna retta dovuta).
+        </div>
+      ` : unpaidThisMonth.length > 0 ? `
         <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:12px 14px;margin-bottom:14px;">
           <div style="font-weight:700;color:#991b1b;margin-bottom:8px;font-size:13px;">
             ⚠️ Ci sono ${unpaidThisMonth.length} allievi che non hanno ancora registrato il pagamento di ${meseLabel(curMese)}:
@@ -1189,11 +1199,20 @@ async function studentDelete(id) {
 
 // ---------------------------------------------------------------- PAGAMENTI (CALENDARIO RETTE)
 function payMap() { const m = {}; S.payments.forEach(p => { m[p.studentId + '|' + p.mese] = p; }); return m; }
+const isMonthPaymentExcluded = m => Array.isArray(S.paymentExcludedMonths) && S.paymentExcludedMonths.includes(m);
+function payExclMap() {
+  const m = {};
+  (S.paymentExclusions || []).forEach(x => { m[x.studentId + '|' + x.mese] = x; });
+  return m;
+}
+const isStudentPaymentExcluded = (sid, mese) => (S.paymentExclusions || []).some(x => x.studentId === sid && x.mese === mese);
+const getStudentPaymentExclusion = (sid, mese) => (S.paymentExclusions || []).find(x => x.studentId === sid && x.mese === mese) || null;
 
 function viewPagamenti() {
   const months = getSchoolMonths();
   const cur = today().slice(0, 7);
   const pm = payMap();
+  const exm = payExclMap();
   const studs = sorted(S.students).filter(s => s.stato === 'Attivo' || months.some(m => pm[s.id + '|' + m]));
   const tot = Object.fromEntries(months.map(m => [m, 0]));
   let totAnno = 0;
@@ -1207,28 +1226,42 @@ function viewPagamenti() {
         return `<td class="cell paid" data-act="pay-view" data-id="${p.id}" title="Ricevuta n. ${p.numero}/${p.anno} del ${dataIt(p.data)} – ${esc(p.metodo)}">${euro(p.importo)}<small>n. ${p.numero}${p.emailInviata ? ' · ✉' : ''}</small></td>`;
       }
       if (s.stato !== 'Attivo') return '<td class="cell none"></td>';
+      if (isMonthPaymentExcluded(m)) {
+        return `<td class="cell excluded" data-act="pay-month-menu" data-mese="${m}" title="Mese escluso dai pagamenti (clicca per gestire)">—<small>Escluso</small></td>`;
+      }
+      const ex = exm[s.id + '|' + m];
+      if (ex) {
+        return `<td class="cell excluded" data-act="pay-excl-view" data-sid="${s.id}" data-mese="${m}" title="Allievo escluso da ${meseLabel(m)}${ex.note ? ' — ' + ex.note : ''} (clicca per gestire)">Escluso<small>${esc(ex.note || 'Non dovuto')}</small></td>`;
+      }
       const late = m <= cur;
-      return `<td class="cell ${late ? 'due' : 'todo'}" data-act="pay-new" data-sid="${s.id}" data-mese="${m}" title="Registra pagamento ${meseLabel(m)}">${late ? 'Da pagare' : '+'}</td>`;
+      return `<td class="cell ${late ? 'due' : 'todo'}" data-act="pay-new" data-sid="${s.id}" data-mese="${m}" title="Registra pagamento ${meseLabel(m)} o escludi l'allievo">${late ? 'Da pagare' : '+'}</td>`;
     }).join('')}
   </tr>`).join('');
 
   const attivi = sorted(S.students.filter(s => s.stato === 'Attivo'));
+  const curEscluso = isMonthPaymentExcluded(cur);
   const incassatoMese = S.payments.filter(p => p.mese === cur).reduce((a, p) => a + p.importo, 0);
-  const mancanti = attivi.filter(s => !pm[s.id + '|' + cur]);
+  const dovutiMese = curEscluso ? [] : attivi.filter(s => !exm[s.id + '|' + cur]);
+  const esclusiMese = curEscluso ? attivi : attivi.filter(s => !!exm[s.id + '|' + cur]);
+  const mancanti = dovutiMese.filter(s => !pm[s.id + '|' + cur]);
   const daIncassare = mancanti.reduce((a, s) => a + Number(s.retta || 0), 0);
 
   return `
   <div class="toolbar">
     <h2>Rette mensili <span class="muted small">· Anno scolastico: <b>${schoolYearLabel()}</b></span></h2>
     <span class="spacer"></span>
-    <span class="muted small">Clicca su una casella per registrare un pagamento o aprire la ricevuta</span>
+    <span class="muted small">Clicca su un mese per escluderlo · clicca su una casella per registrare o escludere</span>
   </div>
   ${months.includes(cur) ? `
   <div class="stats">
     <div class="stat"><div class="k">Incassato ${meseLabel(cur)}</div><div class="v ok">${euro(incassatoMese)}</div>
-      <div class="names">${attivi.length - mancanti.length} su ${attivi.length} studenti attivi</div></div>
+      <div class="names">${curEscluso
+        ? 'Mese escluso dai pagamenti'
+        : `${dovutiMese.length - mancanti.length} su ${dovutiMese.length} studenti dovuti${esclusiMese.length ? ` · ${esclusiMese.length} ${esclusiMese.length === 1 ? 'escluso' : 'esclusi'}` : ''}`}</div></div>
     <div class="stat"><div class="k">Da incassare ${meseLabel(cur)}</div><div class="v ${mancanti.length ? 'due' : 'ok'}">${euro(daIncassare)}</div>
-      <div class="names">${mancanti.length ? mancanti.map(s => esc(fullName(s))).join(', ') : 'Tutti in regola 🎉'}</div></div>
+      <div class="names">${curEscluso
+        ? 'Nessuna retta dovuta'
+        : (mancanti.length ? mancanti.map(s => esc(fullName(s))).join(', ') : 'Tutti in regola 🎉')}</div></div>
     <div class="stat"><div class="k">Totale incassato anno scolastico</div><div class="v">${euro(totAnno)}</div>
       <div class="names">${S.payments.filter(p => months.includes(p.mese)).length} rette registrate</div></div>
   </div>` : `
@@ -1236,10 +1269,66 @@ function viewPagamenti() {
     Il mese corrente (${meseLabel(cur)}) non è compreso nell'anno scolastico configurato (${schoolYearLabel()}). Puoi modificare le date nelle <b>Impostazioni</b>.
   </div>`}
   <div class="card"><table class="tbl grid-pay">
-    <thead><tr><th class="sticky">Allievo</th>${months.map(m => `<th>${MESI[Number(m.slice(5)) - 1].slice(0, 3)}<br><span class="muted">${m.slice(0, 4)}</span></th>`).join('')}</tr></thead>
+    <thead><tr><th class="sticky">Allievo</th>${months.map(m => {
+      const mExcl = isMonthPaymentExcluded(m);
+      return `<th class="month-clickable ${mExcl ? 'month-excluded' : ''}" data-act="pay-month-menu" data-mese="${m}" title="${mExcl ? 'Mese escluso dai pagamenti — clicca per riattivare' : 'Clicca per escludere ' + meseLabel(m) + ' dai pagamenti'}">${MESI[Number(m.slice(5)) - 1].slice(0, 3)}<br><span class="muted">${m.slice(0, 4)}</span>${mExcl ? '<br><span class="month-excl-tag">Escluso</span>' : ''}</th>`;
+    }).join('')}</tr></thead>
     <tbody>${rows || `<tr><td colspan="${months.length + 1}" class="empty">Nessuno studente attivo</td></tr>`}</tbody>
-    <tfoot><tr><td class="sticky">Totale</td>${months.map(m => `<td class="num" style="text-align:center">${tot[m] ? euro(tot[m]) : '–'}</td>`).join('')}</tr></tfoot>
+    <tfoot><tr><td class="sticky">Totale</td>${months.map(m => {
+      const mExcl = isMonthPaymentExcluded(m);
+      if (mExcl) return `<td class="num muted" style="text-align:center">${tot[m] ? euro(tot[m]) : 'Escluso'}</td>`;
+      return `<td class="num" style="text-align:center">${tot[m] ? euro(tot[m]) : '–'}</td>`;
+    }).join('')}</tr></tfoot>
   </table></div>`;
+}
+
+function paymentMonthMenu(mese) {
+  const isExcl = isMonthPaymentExcluded(mese);
+  const existingCount = (S.payments || []).filter(p => p.mese === mese).length;
+  openDialog({
+    title: meseLabel(mese),
+    body: `
+      <p class="lead">${isExcl
+        ? 'Questo mese è attualmente <b>escluso dai pagamenti</b>.'
+        : 'Puoi escludere questo mese dai pagamenti (ad es. se non sono state svolte lezioni).'}</p>
+      ${existingCount > 0 ? `<div class="info-banner" style="margin-bottom:12px;">Sono già presenti <b>${existingCount}</b> ${existingCount === 1 ? 'ricevuta registrata' : 'ricevute registrate'} per questo mese: resteranno visibili e intatte.</div>` : ''}
+      <div class="menu-list">
+        <button type="button" class="btn ${isExcl ? 'primary' : ''}" data-act="pay-month-toggle" data-mese="${mese}" data-excluded="${isExcl ? '' : '1'}">
+          ${isExcl ? '🔓 Riattiva pagamenti per ' + meseLabel(mese) : '🚫 Escludi ' + meseLabel(mese) + ' dai pagamenti'}
+        </button>
+      </div>`,
+    actions: '<span class="spacer"></span><button type="button" class="btn" data-close>Chiudi</button>',
+  });
+}
+
+function paymentExcludeDialog(sid, mese) {
+  const s = studentById(sid);
+  if (!s) return;
+  const ex = getStudentPaymentExclusion(sid, mese);
+  const isExcl = !!ex;
+  openDialog({
+    title: isExcl ? `Allievo escluso — ${meseLabel(mese)}` : `Escludi da ${meseLabel(mese)}`,
+    body: `
+      <p class="lead">${esc(fullName(s))} <span class="muted">· ${esc(s.strumento)}</span></p>
+      <p class="muted small" style="margin-top:-6px;margin-bottom:12px;">
+        ${isExcl
+          ? 'Questo allievo non viene conteggiato tra i pagamenti dovuti di ' + meseLabel(mese) + '.'
+          : 'L\'allievo non verrà conteggiato tra i pagamenti dovuti di ' + meseLabel(mese) + '. Potrai riattivarlo in qualsiasi momento.'}
+      </p>
+      ${field('Motivo / note (facoltative)', 'note', ex?.note || '', 'placeholder="es. Assente tutto il mese, esonerato…"')}`,
+    actions: `${isExcl
+        ? `<button type="button" class="btn" data-act="pay-excl-remove" data-sid="${sid}" data-mese="${mese}">🔓 Riattiva pagamento</button>`
+        : ''}
+      <span class="spacer"></span>
+      <button type="button" class="btn" data-close>Annulla</button>
+      <button class="btn primary">${isExcl ? 'Salva nota' : '🚫 Conferma esclusione'}</button>`,
+    onSubmit: async data => {
+      await api('PUT', '/api/payment-exclusions', { studentId: sid, mese, excluded: true, note: data.note || '' });
+      closeDialog();
+      toast(isExcl ? 'Nota aggiornata' : `${fullName(s)} escluso da ${meseLabel(mese)}`);
+      await reload();
+    },
+  });
 }
 
 function paymentNewDialog(sid, mese) {
@@ -1251,7 +1340,7 @@ function paymentNewDialog(sid, mese) {
     body: `
     <p class="lead">${esc(fullName(s))} <span class="muted">· ${esc(s.strumento)}</span></p>
     <div class="grid2">
-      <label>Mese di competenza<select name="mese">${months.map(m => opt(m, mese, meseLabel(m))).join('')}</select></label>
+      <label>Mese di competenza<select name="mese">${months.map(m => opt(m, mese, meseLabel(m) + (isMonthPaymentExcluded(m) ? ' (Escluso)' : ''))).join('')}</select></label>
       ${field('Importo (€)', 'importo', s.retta, 'type="number" step="0.01" min="0.01" required')}
       ${field('Data pagamento', 'data', today(), 'type="date" required')}
       <label>Metodo<select name="metodo">${METODI.map(x => opt(x, 'Contanti')).join('')}</select></label>
@@ -1260,7 +1349,8 @@ function paymentNewDialog(sid, mese) {
     <label class="check"><input type="checkbox" name="inviaEmail" ${canMail ? 'checked' : 'disabled'}>
       <span>Invia ricevuta via email ${s.email ? `a <b>${esc(s.email)}</b>` : '<span class="muted">(nessuna email in anagrafica)</span>'}
       ${s.email && !smtpOk() ? '<span class="warn"> — configura prima l\'email nelle Impostazioni</span>' : ''}</span></label>`,
-    actions: `<span class="spacer"></span><button type="button" class="btn" data-close>Annulla</button>
+    actions: `<button type="button" class="btn" data-act="pay-excl-open" data-sid="${sid}" data-mese="${mese}" title="Escludi questo allievo dal pagamento di ${meseLabel(mese)}">🚫 Escludi mese</button>
+      <span class="spacer"></span><button type="button" class="btn" data-close>Annulla</button>
       <button class="btn" value="save">Salva</button><button class="btn primary" value="print">Salva e stampa</button>`,
     onSubmit: async (data, action) => {
       const r = await api('POST', '/api/payments', { ...data, studentId: sid, inviaEmail: !!data.inviaEmail });
@@ -4000,6 +4090,27 @@ const ACTIONS = {
   'pay-new': d => paymentNewDialog(d.sid, d.mese),
   'pay-view': d => paymentViewDialog(d.id),
   'pay-delete': d => paymentDelete(d.id),
+  'pay-month-menu': d => paymentMonthMenu(d.mese),
+  'pay-month-toggle': async d => {
+    const excluded = !!d.excluded;
+    await api('PUT', '/api/payment-excluded-months', { mese: d.mese, excluded });
+    closeDialog();
+    toast(excluded ? `${meseLabel(d.mese)} escluso dai pagamenti` : `Pagamenti riattivati per ${meseLabel(d.mese)}`);
+    await reload();
+  },
+  'pay-excl-open': d => {
+    const selMese = document.querySelector('#dlg select[name="mese"]');
+    const mese = selMese ? selMese.value : d.mese;
+    paymentExcludeDialog(d.sid, mese);
+  },
+  'pay-excl-view': d => paymentExcludeDialog(d.sid, d.mese),
+  'pay-excl-remove': async d => {
+    await api('PUT', '/api/payment-exclusions', { studentId: d.sid, mese: d.mese, excluded: false });
+    closeDialog();
+    const s = studentById(d.sid);
+    toast(`Pagamento riattivato per ${s ? fullName(s) : 'allievo'} (${meseLabel(d.mese)})`);
+    await reload();
+  },
   'receipt-share': d => shareReceiptNative(d.id),
   'receipt-print': d => openReceipt(d.id, false),
   'receipt-email': d => receiptEmail(d.id),

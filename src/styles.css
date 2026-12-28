@@ -791,6 +791,42 @@ label.check input {
   text-align: center;
 }
 
+.grid-pay th.month-clickable {
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+  user-select: none;
+}
+
+.grid-pay th.month-clickable:hover {
+  background: #e2e8f0;
+}
+
+.grid-pay th.month-excluded {
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.grid-pay th.month-excluded:hover {
+  background: #e2e8f0;
+}
+
+.grid-pay th.month-excluded .muted {
+  color: #94a3b8;
+}
+
+.grid-pay .month-excl-tag {
+  display: inline-block;
+  margin-top: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: #e2e8f0;
+  color: #475569;
+  text-transform: uppercase;
+}
+
 .cell {
   text-align: center;
   cursor: pointer;
@@ -825,6 +861,31 @@ label.check input {
   border: 1px solid #fecdd3;
 }
 
+.cell.excluded {
+  background: repeating-linear-gradient(
+    -45deg,
+    #f8fafc,
+    #f8fafc 6px,
+    #f1f5f9 6px,
+    #f1f5f9 12px
+  );
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 6px;
+  border: 1px dashed #cbd5e1;
+}
+
+.cell.excluded small {
+  color: #94a3b8;
+  max-width: 90px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-left: auto;
+  margin-right: auto;
+}
+
 .cell.todo {
   color: #94a3b8;
   font-size: 16px;
@@ -844,6 +905,12 @@ label.check input {
 .tbl tbody tr:hover td.cell.due {
   background: #ffe4e6;
   border-color: #fda4af;
+}
+
+.tbl tbody tr:hover td.cell.excluded {
+  background: #e2e8f0;
+  border-color: #94a3b8;
+  color: #334155;
 }
 
 .tbl tbody tr:hover td.cell.todo {

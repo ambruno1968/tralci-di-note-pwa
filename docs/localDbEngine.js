@@ -46,6 +46,8 @@
     incomeExtra: [],
     recoveries: [],
     weeklySchedules: {},
+    paymentExcludedMonths: [],
+    paymentExclusions: [],
     settings: { ...DEFAULT_SETTINGS, smtp: { ...DEFAULT_SETTINGS.smtp } }
   };
 
@@ -63,6 +65,12 @@
     db.incomeExtra ||= [];
     db.recoveries ||= [];
     db.weeklySchedules ||= {};
+    db.paymentExcludedMonths = Array.isArray(db.paymentExcludedMonths)
+      ? [...new Set(db.paymentExcludedMonths.filter(m => /^\d{4}-\d{2}$/.test(m)))].sort()
+      : [];
+    db.paymentExclusions = Array.isArray(db.paymentExclusions)
+      ? db.paymentExclusions.filter(x => x && x.studentId && /^\d{4}-\d{2}$/.test(x.mese))
+      : [];
 
     const st = db.settings || {};
     db.settings = {
@@ -354,8 +362,18 @@
     const smtp = { ...db.settings.smtp, pass: '', hasPass: !!db.settings.smtp?.pass };
     return {
       ...db,
-      version: '3.2.2',
+      version: '3.3.0',
       changelog: [
+        {
+          version: '3.3.0',
+          date: '2026-12-28',
+          title: 'Versione 3.3.0 — Esclusione Mesi e Singoli Allievi dai Pagamenti',
+          changes: [
+            'Possibilità di escludere o riattivare un intero mese dai pagamenti cliccando sull\'intestazione del mese nel calendario rette (es. mesi senza lezioni)',
+            'Possibilità di escludere o riattivare un singolo allievo dal pagamento di un mese specifico, con motivo/nota facoltativa',
+            'Aggiornamento automatico dei totali, dei KPI e delle rette in sospeso in Calendario Rette e Dashboard (le ricevute già registrate restano intatte)'
+          ]
+        },
         {
           version: '3.2.2',
           date: '2026-11-24',
@@ -674,6 +692,7 @@
       const id = decodeURIComponent(pathname.replace('/api/students/', ''));
       db.students = db.students.filter(s => s.id !== id);
       db.payments = db.payments.filter(p => p.studentId !== id);
+      db.paymentExclusions = (db.paymentExclusions || []).filter(x => x.studentId !== id);
       db.recoveries = (db.recoveries || []).filter(r => r.studentId !== id);
       for (const k of Object.keys(db.attendance)) {
         if (k.startsWith(id + '|')) delete db.attendance[k];
@@ -803,6 +822,35 @@
       if (body.closed) db.closures.push(body.date);
       save();
       return { ok: true };
+    }
+
+    // ESCLUSIONI PAGAMENTI (MESE INTERO O SINGOLO ALLIEVO)
+    if (pathname === '/api/payment-excluded-months' && method === 'PUT') {
+      const mese = String(body.mese || '');
+      if (!/^\d{4}-\d{2}$/.test(mese)) throw new Error('Mese non valido');
+      db.paymentExcludedMonths = (db.paymentExcludedMonths || []).filter(m => m !== mese);
+      if (body.excluded) db.paymentExcludedMonths.push(mese);
+      db.paymentExcludedMonths.sort();
+      save();
+      return { ok: true, paymentExcludedMonths: db.paymentExcludedMonths };
+    }
+
+    if (pathname === '/api/payment-exclusions' && method === 'PUT') {
+      const studentId = String(body.studentId || '');
+      const mese = String(body.mese || '');
+      if (!studentId) throw new Error('Studente non valido');
+      if (!/^\d{4}-\d{2}$/.test(mese)) throw new Error('Mese non valido');
+      db.paymentExclusions = (db.paymentExclusions || []).filter(x => !(x.studentId === studentId && x.mese === mese));
+      if (body.excluded) {
+        db.paymentExclusions.push({
+          studentId,
+          mese,
+          note: String(body.note || '').trim(),
+          creato: new Date().toISOString()
+        });
+      }
+      save();
+      return { ok: true, paymentExclusions: db.paymentExclusions };
     }
 
     // RECUPERI LEZIONI
